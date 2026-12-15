@@ -10,9 +10,11 @@ Mit `node scripts/build-index.js` wird die Übersicht in `REPORTS_DIR` erzeugt. 
 
 Die Dateien enthalten alle zur Darstellung erforderlichen Inhalte. Externe Websites werden erst beim Öffnen der entsprechenden Links aufgerufen. Nur die Übersicht fragt im Serverbetrieb die lokale API ab. Für die interaktive Detailansicht ist JavaScript erforderlich. Die Übersicht und der Kundenbericht sind auch ohne JavaScript lesbar.
 
+Die Übersicht nennt pro Gerät P75 für LCP, CLS, TBT und Datenvolumen sowie die Ergebnisse der einzelnen Agentic-Messungen. Die gemeinsamen Auffälligkeiten beziehen sich unabhängig vom Filter auf den letzten gültigen Lauf jeder Website pro Gerät. Sie zeigen bis zu fünf Prüfungen mit Fehlern auf mehr als einer Website. In Mattermost beziehen sich die drei häufigsten fehlgeschlagenen Prüfungen ausschließlich auf den versandten Lauf. Ungültige Seiten zählen jeweils nicht mit.
+
 ## Werte einordnen
 
-Die Zeiten beziehen sich auf UTC. Als Vorwoche gilt die vorherige Kalenderwoche ab Montag 00 Uhr. Maßgeblich ist der jüngste auswertbare Lauf desselben Geräts in dieser Woche. Ohne passenden Lauf bleibt der Vergleich leer. Die Linien zeigen bis zu zwölf Läufe bis zum ausgewählten Zeitpunkt in chronologischer Reihenfolge. Die Abstände stehen für Läufe und haben keine feste Zeitdauer.
+Die Zeiten beziehen sich auf UTC. Als Vorwoche gilt die vorherige Kalenderwoche ab Montag 00 Uhr. Maßgeblich ist der jüngste auswertbare Lauf desselben Geräts in dieser Woche. Ohne passenden Lauf bleibt der Vergleich leer. Die Linien zeigen standardmäßig bis zu zwölf Läufe in chronologischer Reihenfolge mit gleichem Abstand. Die Detailansicht bietet zusätzlich 30, 90 und 365 Tage bis zur ausgewählten Messung mit zeitlich proportionalen Abständen. Erst ab zwei Messungen lässt sich eine Linie zeichnen.
 
 * **Abdeckung** gibt die Zahl gültiger Seiten im Verhältnis zu allen erfassten Seiten an. Seiten mit Messfehlern bleiben in der Detailansicht sichtbar und zählen weder in die Mittelwerte noch in den Vergleich. Ohne gültige Seite gibt es keinen neuen auswertbaren Lauf.
 * **Ø und Minimum** berücksichtigen alle gültigen Seiten des ausgewählten Laufs. Die Farben folgen den Lighthouse-Bereichen. „Unter Ziel“ zählt jede URL mit einem ungerundeten Score unter ihrem konfigurierten Ziel. Ein Ziel von null bleibt erhalten. Für fehlende Ziele verwendet die Ansicht 80 Punkte. Die Anzeige rundet auf eine Nachkommastelle.

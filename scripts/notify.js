@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const { categories } = require("./load-sites");
-const { scoreRating } = require("./score-rating");
+const { scoreRating, ratings } = require("./score-rating");
+const { frequent } = require("./dashboard-view").createView(ratings);
 const { getDashboard } = require("./history");
 
 const safe = (s) => String(s).replace(/[\r\n|[\]@<>`]/g, " ");
@@ -67,6 +68,12 @@ function message(results, base = process.env.PUBLIC_URL || "http://localhost:808
     }
     if (run.agentic?.some((c) => c.error)) details.push("⚠️ " + name + " · Agentic unvollständig");
     if (run.cruxError) details.push("⚠️ " + name + " · Felddaten nicht abrufbar");
+  }
+  const top = frequent(results).filter(g => /^[a-z0-9-]{1,90}$/.test(g.id)).slice(0, 3);
+  if (top.length) {
+    details.push("", "**Häufigste fehlgeschlagene Prüfungen**");
+    for (const group of top)
+      details.push("- " + group.id + " · " + group.count + (group.count === 1 ? " URL" : " URLs"));
   }
   const text = [
     "### " +

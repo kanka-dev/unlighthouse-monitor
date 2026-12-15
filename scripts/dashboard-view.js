@@ -107,15 +107,27 @@ function createView(ratings) {
     };
   }
 
-  function trend(runs, key) {
-    const recent = runs.slice(0, 12).reverse();
+  function timeline(runs, run, days) {
+    const earlier = runs.slice(runs.indexOf(run)).filter(r => r.device === run.device);
+    if (![30, 90, 365].includes(days)) return earlier.slice(0, 12);
+    const end = Date.parse(run.at);
+    return earlier.filter(r => {
+      const age = end - Date.parse(r.at);
+      return age >= 0 && age < days * 86400000;
+    });
+  }
+
+  function trend(runs, key, days) {
+    const recent = (days ? runs.slice() : runs.slice(0, 12)).reverse();
     if (recent.length < 2) return "";
     const label = recent.map(r => date(r.at) + " · " + number(r.avg?.[key])).join(" / ");
     let last = null;
     const plot = recent.map((r, i) => {
       const score = r.avg?.[key];
       if (!finite(score)) { last = null; return ""; }
-      const x = 4 + i * 120 / (recent.length - 1);
+      const fraction = days ? 1 - (Date.parse(recent.at(-1).at) - Date.parse(r.at)) /
+        (days * 86400000) : i / (recent.length - 1);
+      const x = 4 + 120 * fraction;
       const y = 42 - .38 * score;
       const line = last ? `<line x1="${last.x}" y1="${last.y}" x2="${x}" y2="${y}" stroke="#60a5fa" stroke-width="2"/>` : "";
       last = { x, y };
@@ -124,12 +136,12 @@ function createView(ratings) {
     return `<div><svg role="img" width="112" height="40" viewBox="0 0 128 46" aria-label="${label}">
       <title>${label}</title><path d="M4 4H124M4 23H124M4 42H124" stroke="#6b7280" opacity=".45"/>${plot}</svg></div>`;
   }
-  function scores(site, stats, history) {
+  function scores(site, stats, history, days) {
     return `<div class="header">${keys.map(k => {
       const s = stats.scores[k];
       return `<div><strong>${categories[k]}</strong>
         <p>${badge(s.value)} &nbsp; Δ ${delta(s.change)}</p>
-        ${trend(history, k)}
+        ${trend(history, k, days)}
         <div class="muted">Min. ${number(s.extreme)} · Ziel ${number(target(site, k))}</div>
         <div>${s.count ? s.below + " von " + s.count + " unter Ziel" : "Keine Werte"}</div>
         ${s.pairs !== stats.common ? `<div class="muted">Δ aus ${s.pairs} Paaren</div>` : ""}
@@ -172,6 +184,30 @@ function createView(ratings) {
     ["document-title", "Seitentitel ergänzen"],
     ["is-crawlable", "Gewünschte Indexierung prüfen"],
   ]);
+  function frequent(entries) {
+    const groups = new Map();
+    for (const { site, run } of entries) {
+      for (const page of valid(run)) {
+        for (const id of new Set(page.failedAudits || [])) {
+          if (!groups.has(id)) groups.set(id, { id, count: 0, sites: new Set() });
+          const group = groups.get(id);
+          group.count++;
+          group.sites.add(site.slug);
+        }
+      }
+    }
+    return [...groups.values()].sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+  }
+  function highlights(run, stats) {
+    const lab = ["lcp", "cls", "tbt", "bytes"].map(k =>
+      (k === "bytes" ? "Datenvolumen" : k.toUpperCase()) + " " + unit(k, stats.lab[k].value));
+    const checks = (run.agentic || []).map(c =>
+      (c.total ? number(c.passed) + "/" + number(c.total) : c.error ? "–" : "nicht anwendbar") +
+      (c.error ? " (unvollständig)" : ""));
+    return "<p>P75 · " + lab.join(" · ") + "</p><p>Agentic Browsing · " +
+      (checks.join(" · ") || "nicht gemessen") + "</p>";
+  }
+
   function audits(site, run, stats, report) {
     const groups = new Map();
     for (const page of valid(run)) {
@@ -261,17 +297,20 @@ function createView(ratings) {
         <p>${known.map(k => fields[k] + " " + esc(current[k])).join(" · ")}</p></details>` : "");
   }
 
-  function summary(site, run, baseline, stats, weekly, report) {
-    const history = site.runs.slice(site.runs.indexOf(run));
+  function summary(site, run, baseline, stats, weekly, report, period) {
+    const days = !report && [30, 90, 365].includes(period) ? period : 0;
+    const history = timeline(site.runs, run, days);
+    const range = days ? days + " Tage bis zum gewählten Lauf · " + history.length +
+      (history.length === 1 ? " Messung" : " Messungen") : "bis zu zwölf Läufe von links nach rechts";
     const worst = keys.map(k => {
       const s = stats.scores[k];
       return s.worst ? `<li>${categories[k]} · ${number(s.extreme)} · ${external(site, s.worst.path)}</li>` : "";
     }).join("");
     return `<h2>${devices[run.device]} · ${date(run.at)} UTC</h2>
       <p><strong>${number(run.valid)} von ${number(run.total)} Seiten gültig</strong> · ${comparison(stats, baseline, weekly)}</p>
-      <p class="muted">Ø aller gültigen Seiten · Δ in Punkten auf identischen URLs · Verlauf der letzten bis zu zwölf Läufe von links nach rechts, Skala 0 bis 100.</p>
+      <p class="muted">Ø aller gültigen Seiten · Δ in Punkten auf identischen URLs · Verlauf · ${range}, Skala 0 bis 100.</p>
       ${profile(run, baseline)}
-      ${report ? reportScores(site, stats, history) : scores(site, stats, history)}
+      ${report ? reportScores(site, stats, history) : scores(site, stats, history, days)}
       <h3>Schwächste Seiten je Kategorie</h3><ul>${worst}</ul>
       ${lab(stats, run)}
       <h2>${report ? "Häufigste Auffälligkeiten" : "Fehlgeschlagene Prüfungen"}</h2>
@@ -280,7 +319,7 @@ function createView(ratings) {
   }
 
   return { categories, metrics, devices, esc, wrap, date, external, raw, previousWeek, compare,
-    scores, comparison, summary, pageRows, number };
+    scores, comparison, summary, pageRows, number, timeline, highlights, frequent };
 }
 
 module.exports = { createView };

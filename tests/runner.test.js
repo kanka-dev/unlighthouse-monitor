@@ -107,7 +107,8 @@ test("unrounded targets, zero target, only requested website and partial status"
     {
       site,
       run: {
-        pages: [{ path: "/", scores }],
+        pages: [{ path: "/", scores, failedAudits: ["link-name", "link-name"] },
+          { path: "/bad", error: "TIMEOUT", failedAudits: ["ignored"] }],
         valid: 1,
         total: 2,
         avg: scores,
@@ -118,6 +119,8 @@ test("unrounded targets, zero target, only requested website and partial status"
   assert.match(msg, /Perf 1\/1/);
   assert.doesNotMatch(msg, /SEO 1\/1/);
   assert.match(msg, /ungültige/);
+  assert.match(msg, /link-name · 1 URL/);
+  assert.doesNotMatch(msg, /ignored/);
   assert.doesNotMatch(msg, /latest/);
 });
 test("delivery errors are propagated", async (t) => {

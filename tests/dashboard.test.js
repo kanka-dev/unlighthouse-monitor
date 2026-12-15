@@ -83,6 +83,29 @@ test("unsafe links are never emitted, absent and zero Agentic results stay disti
   assert.doesNotMatch(render(), /0 von 0 bestanden/);
 });
 
+test("time windows exclude later attempts, other devices and the far boundary", () => {
+  const runs = Array.from({ length: 370 }, (_, i) =>
+    run(String(i), new Date(Date.UTC(2026, 11, 15 - i)).toISOString(), [page("/", 90)]));
+  runs.splice(4, 0, run("desktop", runs[4].at, [page("/", 90)], "desktop"));
+  for (const n of [30, 90, 365]) {
+    const range = view.timeline(runs, runs[1], n);
+    assert.equal(range.length, n);
+    assert.equal(range.at(-1).id, String(n));
+    assert.equal(range[0].id, "1");
+  }
+  assert.equal(view.timeline(runs, runs[1], 0).length, 12);
+});
+
+test("shared findings count each valid page once for each audit", () => {
+  const site = fixture();
+  const second = run("second", "2026-12-13", [page("/", 70, 123, ["link-name", "link-name"])]);
+  const top = view.frequent([{ site, run: site.runs[0] }, { site: { slug: "second" }, run: second }]);
+  assert.equal(top[0].id, "link-name");
+  assert.equal(top[0].count, 3);
+  assert.equal(top[0].sites.size, 2);
+  assert.ok(!top.some(g => g.id === "excluded"));
+});
+
 function build(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dashboard-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -118,6 +141,8 @@ test("CLI emits isolated printable documents with bounded scripts and no remote 
   const report = read("bericht-alpha-mobile");
   const detail = read("detail-alpha-mobile");
   assert.match(index, /PrivateBeta/);
+  assert.match(index, /P75 · LCP 2.900 ms/);
+  assert.match(index, /Agentic Browsing · 1\/2 \(unvollständig\)/);
   assert.match(index, /Noch keine gültige Messung/);
   assert.match(index, /fehlgeschlagen/);
   assert.match(index, /href=".\/alpha\/retry\/"/);
@@ -165,6 +190,9 @@ test("browser detail selection updates comparison, sorting and issue filters", t
   executable(html).runInNewContext({ document: { getElementById: get }, URL, DOMParser });
   assert.match(get("summary").html, /Vorwoche/);
   assert.doesNotMatch(get("summary").html, /<img/);
+  get("period").value = "90";
+  get("period").change();
+  assert.match(get("summary").html, /90 Tage bis zum gewählten Lauf · 3 Messungen/);
   get("baseline").value = "1";
   get("baseline").change();
   assert.match(get("summary").html, /Referenz/);

@@ -99,10 +99,11 @@ function detail(view) {
     const weekly = byId("baseline").value === "";
     const baseline = weekly ? view.previousWeek(site.runs, run) : site.runs[Number(byId("baseline").value)];
     stats = view.compare(site, run, baseline);
-    replace("summary", view.summary(site, run, baseline, stats, weekly, false));
+    replace("summary", view.summary(site, run, baseline, stats, weekly, false, Number(byId("period").value)));
     filter();
   }
   byId("run").addEventListener("change", render);
+  byId("period").addEventListener("change", render);
   byId("baseline").addEventListener("change", render);
   byId("page-filter").addEventListener("input", filter);
   render();

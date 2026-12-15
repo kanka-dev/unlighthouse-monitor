@@ -119,6 +119,7 @@ function card(site) {
     content = `<p><strong>${devices[run.device]} · Letzter gültiger Lauf ${date(run.at)} UTC</strong>
       · ${view.number(run.valid)} von ${view.number(run.total)} Seiten gültig</p>
       ${view.scores(site, stats, site.runs)}
+      ${view.highlights(run, stats)}
       <p class="muted">${view.comparison(stats, baseline, true)}</p>`;
     links = `<a class="btn btn-primary" href="./${file(site, "detail")}">Details &amp; Vergleich →</a>
       ${reportLink(site)} ${raw(site, run, "Originalbericht ↗")}`;
@@ -140,6 +141,16 @@ function card(site) {
 }
 
 function overview(sites, panels, generated) {
+  const frequent = Object.entries(devices).map(([key, label]) => {
+    const entries = panels.filter(p => p.runs[0]?.device === key)
+      .map(site => ({ site, run: site.runs[0] }));
+    const top = view.frequent(entries).filter(g => g.sites.size > 1).slice(0, 5);
+    if (!top.length) return "";
+    return "<details><summary>Gemeinsame Auffälligkeiten · " + label +
+      " · alle Websites, jeweils letzter gültiger Lauf</summary><ul>" +
+      top.map(g => "<li>" + wrap(g.id) + " · " + g.count + " URLs auf " +
+        g.sites.size + " Websites</li>").join("") + "</ul></details>";
+  }).join("");
   const content = `<div class="actions">
       <button class="btn btn-primary" data-run-all type="button">▶ Alle Websites messen</button>
       <label>Messprofil <select id="scan-device" class="btn"><option value="default">Website-Standard</option><option value="mobile">Mobil</option><option value="desktop">Desktop</option></select></label>
@@ -162,6 +173,7 @@ function overview(sites, panels, generated) {
       `<span><span class="dot" style="background:${r.color}"></span>${k === "missing" ? "Keine Daten" : r.label}</span>`).join("")}
       <span>Ø aller gültigen Seiten · Δ in Punkten auf gleichen URLs · Verlauf bis zu 12 Läufe von links nach rechts</span>
     </div>
+    ${frequent}
     <noscript>Filter und Messaufträge benötigen JavaScript.</noscript>
     ${panels.map(card).join("\n")}`;
   return documentHtml("Unlighthouse · Übersicht", `${sites.length} ${sites.length === 1 ? "Website" : "Websites"} · ${date(generated)} UTC`,
@@ -180,6 +192,10 @@ function detail(site, generated) {
     <div class="actions">
       <label>Lauf <select id="run" class="btn">${options}</select></label>
       <label>Vergleich <select id="baseline" class="btn"><option value="">Vorwoche</option>${options}</select></label>
+      <label>Verlauf <select id="period" class="btn">
+        <option value="0">12 Läufe</option><option value="30">30 Tage</option>
+        <option value="90">90 Tage</option><option value="365">365 Tage</option>
+      </select></label>
       <a href="#seiten">Zu den Seiten ↓</a>
     </div>
     <div id="summary"><noscript>Für den interaktiven Vergleich bitte JavaScript aktivieren. Der Kundenbericht ist auch ohne JavaScript lesbar.</noscript></div>
