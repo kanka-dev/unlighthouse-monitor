@@ -4,6 +4,7 @@
   "private": true,
   "dependencies": {
     "@unlighthouse/cli": "0.20.0",
+    "crossws": "0.4.17",
     "lighthouse": "13.8.0",
     "puppeteer": "25.18.1",
     "puppeteer-core": "25.18.1"
