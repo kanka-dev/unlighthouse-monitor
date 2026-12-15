@@ -1,7 +1,9 @@
 # Unlighthouse - Sites configuration
 #
 # Each site is scanned according to the schedule in `crontab`.
-# Results are written to reports/<slug>/<date>/
+# Results are written to reports/<slug>/<timestamp-and-id>/
+# Optional per-site options: desktop, samples, timeoutMinutes, agentic,
+# agenticPaths (up to five same-site paths), crux.
 #
 # Slug = lowercase name with non-alphanumeric chars replaced by '-'.
 # (e.g. "example.com" -> "example-com")

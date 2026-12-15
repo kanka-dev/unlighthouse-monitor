@@ -1,0 +1,12 @@
+**
+!scanner/
+scanner/**
+!scanner/package.json
+!scanner/package-lock.json
+!scripts/
+scripts/**
+!scripts/*.js
+!scripts/package.json
+!scripts/package-lock.json
+!unlighthouse.config.ts
+!crontab

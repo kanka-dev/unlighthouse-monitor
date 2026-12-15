@@ -1,49 +1,45 @@
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392
 
-# System dependencies: Chromium (used by Unlighthouse via Puppeteer),
-# build tools for native modules, tini as init, tzdata for cron timezone.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache \
-      chromium \
-      nss \
-      freetype \
-      harfbuzz \
-      ca-certificates \
-      ttf-freefont \
-      font-noto-emoji \
-      bash \
-      curl \
-      tini \
-      tzdata \
-    && rm -rf /var/cache/apk/*
+    && apk add --no-cache chromium nss freetype harfbuzz ca-certificates \
+        ttf-freefont font-noto-emoji bash curl tini tzdata
 
-# supercronic: Docker-natives Cron, leitet Logs an stdout weiter, respektiert Signale
-ARG SUPERCRONIC_VERSION=v0.2.51
-ARG SUPERCRONIC_SHA256=cc232108374e8e2b537045f2d5eaa1229f619db314c3ba6a14d38b35dc0aa123
-RUN curl -fsSL -o /usr/local/bin/supercronic \
-      "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-amd64" \
+ARG SUPERCRONIC_VERSION=v0.2.52
+ARG SUPERCRONIC_SHA256=e618162b8c48b42027460defcfebf68349011c99c65e263a9965623a035be48f
+RUN test "$(apk --print-arch)" = x86_64 \
+    && curl -fsSL --retry 3 -o /usr/local/bin/supercronic \
+        "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-amd64" \
     && echo "${SUPERCRONIC_SHA256}  /usr/local/bin/supercronic" | sha256sum -c - \
-    && chmod +x /usr/local/bin/supercronic
+    && chmod 0755 /usr/local/bin/supercronic
 
-# Unlighthouse global installieren (spart npx-Download bei jedem Run)
-ENV PUPPETEER_SKIP_DOWNLOAD=true
-RUN npm install -g @unlighthouse/cli@0.20.0 puppeteer-core@25.18.1 \
-    && npm cache clean --force
-
-ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
+ENV PUPPETEER_SKIP_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser \
     CHROME_PATH=/usr/bin/chromium-browser \
+    PATH="/app/node_modules/.bin:${PATH}" \
     NODE_ENV=production
 
+# Keep the scanner in the parent lookup path for both CommonJS and ESM.
 WORKDIR /app
+COPY scanner/package.json scanner/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+COPY scripts/package.json scripts/package-lock.json ./scripts/
+RUN npm ci --prefix scripts --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 
-# JS dependencies for our own scripts (YAML parser)
-COPY scripts/package.json scripts/package-lock.json /app/scripts/
-RUN cd /app/scripts && npm ci --omit=dev && npm cache clean --force
+COPY scripts/*.js ./scripts/
+COPY unlighthouse.config.ts crontab ./
+RUN sed -i 's/\r$//' scripts/*.js crontab \
+    && chmod 0755 scripts/*.js \
+    && mkdir -p /reports /state && chown 1000:1000 /reports /state
 
-COPY scripts/*.js /app/scripts/
-COPY unlighthouse.config.ts /app/unlighthouse.config.ts
-RUN chmod +x /app/scripts/*.js
+# The application and its dependencies stay root-owned. Allow a read-only
+# root filesystem with a writable /tmp and a separate reports mount.
+ENV HOME=/tmp
+USER 1000:1000
+RUN supercronic -test /app/crontab \
+    && "$CHROME_PATH" --version \
+    && unlighthouse-ci --version \
+    && lighthouse --version \
+    && cd scripts && node --input-type=module -e "await import('lighthouse/core/index.js')"
 
 ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["supercronic", "-passthrough-logs", "/app/crontab"]
+CMD ["flock", "-n", "/state/worker.lock", "node", "/app/scripts/scheduler.js"]

@@ -12,6 +12,9 @@ reports/
 # Demo data (anonymized previews, regenerated on demand)
 demo/
 
+# Private scheduler state for bind-mounted deployments
+state/
+
 # Node
 node_modules/
 

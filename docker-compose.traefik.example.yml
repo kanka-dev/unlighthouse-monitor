@@ -10,8 +10,13 @@
 #   - PUBLIC_URL set in .env to match the Host() rule
 
 services:
+  unlighthouse-api:
+    environment:
+      REQUIRE_AUTHENTIK: "1"
+      RUN_USERS: ${RUN_USERS:?Set allowed scanner users}
   unlighthouse-web:
     networks:
+      - default
       - traefik_frontend
     labels:
       - "traefik.enable=true"
@@ -27,7 +32,7 @@ services:
 
       # === Middlewares (optional, adapt to your stack) ===
       # Examples for SSO via Authentik (forward-auth) and CrowdSec bouncer:
-      # - "traefik.http.routers.unlighthouse.middlewares=secure-headers@file,crowdsec@file,authentik@file"
+      - "traefik.http.routers.unlighthouse.middlewares=secure-headers@file,crowdsec@file,authentik@file"
 
       - "traefik.docker.network=traefik_frontend"
 

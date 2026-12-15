@@ -13,7 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 
-const ROOT = path.resolve(__dirname, "..");
+const ROOT = process.env.DEMO_ROOT || path.resolve(__dirname, "..");
 const DEMO_DIR = path.join(ROOT, "demo");
 const REPORTS = path.join(DEMO_DIR, "reports");
 const SITES_FILE = path.join(DEMO_DIR, "sites.yml");
@@ -123,7 +123,7 @@ function stubReport(siteName, date) {
 }
 
 console.log(`[demo] generating in ${DEMO_DIR}`);
-fs.rmSync(DEMO_DIR, { recursive: true, force: true });
+if (fs.existsSync(DEMO_DIR)) throw new Error("Choose an empty DEMO_ROOT for the preview");
 fs.mkdirSync(REPORTS, { recursive: true });
 
 fs.writeFileSync(SITES_FILE, buildSitesYaml());
@@ -151,7 +151,7 @@ for (const site of SITES) {
 console.log(`[demo] wrote ${SITES.length} sites × ${dates.length} dates`);
 
 // Build the dashboard against the demo data
-const env = { ...process.env, REPORTS_DIR: REPORTS, SITES_FILE };
+const env = { ...process.env, STATE_DIR: path.join(DEMO_DIR,"state"), REPORTS_DIR: REPORTS, SITES_FILE };
 const r = spawnSync("node", [path.join(__dirname, "build-index.js")], {
   env,
   stdio: "inherit",

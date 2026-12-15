@@ -1,130 +1,16 @@
 #!/usr/bin/env node
-/**
- * Builds a static dashboard at <REPORTS_DIR>/index.html
- * - Reads sites.yml
- * - Collects all date folders per site and the latest score
- * - Renders a table with badges + links to latest / history
- */
+"use strict";
 
-const fs = require("fs");
-const path = require("path");
-const { loadSites } = require("./load-sites");
-const { ratings, scoreRating } = require("./score-rating");
+const fs = require("node:fs");
+const path = require("node:path");
+const { createHash, randomUUID } = require("node:crypto");
+const { ratings } = require("./score-rating");
+const { createView } = require("./dashboard-view");
+const client = require("./dashboard-client");
+const view = createView(ratings);
+const { esc, wrap, external, raw, date, devices, previousWeek, compare } = view;
 
-const REPORTS_DIR = process.env.REPORTS_DIR || "/reports";
-const SITES_FILE = process.env.SITES_FILE || "/app/sites.yml";
-
-const slugify = (s) =>
-  String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-
-const KANKA_URL = "https://kanka.dev";
-const KANKA_LOGO_URL =
-  "https://kanka.dev/wp-content/uploads/2025/03/kanka.dev_logo.svg";
-
-const CATEGORIES = ["performance", "accessibility", "best-practices", "seo"];
-const LABELS = {
-  performance: "Performance",
-  accessibility: "A11y",
-  "best-practices": "Best Pr.",
-  seo: "SEO",
-};
-
-function readCi(dir) {
-  const p = path.join(dir, "ci-result.json");
-  if (!fs.existsSync(p)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(p, "utf8"));
-  } catch (e) {
-    return null;
-  }
-}
-
-function aggregateScores(ci) {
-  const buckets = Object.fromEntries(CATEGORIES.map((c) => [c, []]));
-  const pages = Array.isArray(ci) ? ci : ci?.reports || [];
-  for (const page of pages) {
-    for (const c of CATEGORIES) {
-      // unlighthouse ci-result.json has a flat format: page.performance, page.seo, ...
-      let v = page?.[c];
-      // Fallback for lighthouse's native nested format
-      if (typeof v !== "number") v = page?.categories?.[c]?.score;
-      if (typeof v === "number") buckets[c].push(Math.round(v * 100));
-    }
-  }
-  const avg = {};
-  const min = {};
-  for (const c of CATEGORIES) {
-    if (buckets[c].length) {
-      avg[c] = Math.round(buckets[c].reduce((a, b) => a + b, 0) / buckets[c].length);
-      min[c] = Math.min(...buckets[c]);
-    } else {
-      avg[c] = null;
-      min[c] = null;
-    }
-  }
-  return { avg, min, pages: pages.length };
-}
-
-function badge(score, worst) {
-  const val = score == null ? "—" : score;
-  const main = `<span class="badge" style="background:${scoreRating(score).color}">${val}</span>`;
-  if (worst != null && worst !== score) {
-    return `${main}<div class="worst" title="Worst single page">min ${worst}</div>`;
-  }
-  return main;
-}
-
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"]/g, (c) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-  })[c]);
-}
-
-function externalUrl(url) {
-  if (!url) return "";
-  return /^https?:\/\//i.test(url) ? url : `https://${url}`;
-}
-
-const EXTERNAL_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`;
-
-function siteCell(site) {
-  const ext = externalUrl(site.url);
-  return `<span class="site-name">${esc(site.name)}<a class="ext" href="${esc(ext)}" target="_blank" rel="noopener noreferrer" title="Open ${esc(ext)} in a new tab" aria-label="Open site">${EXTERNAL_ICON}</a></span><span class="site-url">${esc(site.url)}</span>`;
-}
-
-function buildRow(site) {
-  const safe = slugify(site.name);
-  const siteDir = path.join(REPORTS_DIR, safe);
-  const row = { site, safe, runs: [], latest: null, latestDate: null };
-  if (!fs.existsSync(siteDir)) return row;
-
-  row.runs = fs
-    .readdirSync(siteDir)
-    .filter((f) => /^\d{4}-\d{2}-\d{2}$/.test(f))
-    .sort()
-    .reverse();
-
-  if (row.runs[0]) {
-    const ci = readCi(path.join(siteDir, row.runs[0]));
-    if (ci) row.latest = aggregateScores(ci);
-    row.latestDate = row.runs[0];
-  }
-  return row;
-}
-
-function render(rows) {
-  const generatedAt = new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC";
-
-  const head = `<!doctype html>
-<html lang="de">
-<head>
-<meta charset="utf-8" />
-<title>Unlighthouse Dashboard</title>
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<style>
+const style = `<style media="screen">
   *{box-sizing:border-box}
   body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;padding:2rem;background:#0b0f17;color:#e4e4e7}
   .wrap{max-width:1200px;margin:0 auto}
@@ -173,211 +59,197 @@ function render(rows) {
   #run-status.busy{color:#fbbf24}
   .spin{display:inline-block;width:.9em;height:.9em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px}
   @keyframes spin{to{transform:rotate(360deg)}}
-</style>
+</style>`;
+
+const json = value => JSON.stringify(value).replaceAll("<", "\\u003c");
+function documentHtml(title, subtitle, content, script, generated) {
+  script = script.replace(/\r\n?/g, "\n");
+  const hash = createHash("sha256").update(script).digest("base64");
+  return `<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>${esc(title)} · kanka.dev</title>
+${style}
 </head>
 <body>
-<div class="wrap">
-  <div class="header">
-    <div class="header-text">
-      <h1>🔦 Unlighthouse Dashboard</h1>
-      <div class="muted">Last built: ${esc(generatedAt)} &middot; ${rows.length} site(s)</div>
+<main class="wrap">
+  <header class="header">
+    <div><h1>${wrap(title)}</h1>
+      <div class="muted">${subtitle}</div>
     </div>
-    <div class="brand">
-      <a href="${esc(KANKA_URL)}" target="_blank" rel="noopener noreferrer" title="kanka.dev — opens in a new tab">
-        <img src="${esc(KANKA_LOGO_URL)}" alt="kanka.dev" loading="lazy" />
-      </a>
-    </div>
-  </div>
-  <div class="legend">
-    ${Object.values(ratings).map(({ color, label }) =>
-      `<span><span class="dot" style="background:${color}"></span>${label}</span>`
-    ).join("\n    ")}
-  </div>
-  <div class="actions">
-    <button class="btn btn-primary" data-run-all type="button" title="Run Lighthouse for all configured sites now">
-      ▶ Run all sites now
-    </button>
-    <span id="run-status" role="status" aria-live="polite"></span>
-  </div>
-  <table>
-    <thead>
-      <tr>
-        <th>Site</th>
-        <th>Run</th>
-        <th>Perf</th>
-        <th>A11y</th>
-        <th>Best Pr.</th>
-        <th>SEO</th>
-        <th>Report</th>
-        <th>Actions</th>
-      </tr>
-    </thead>
-    <tbody>
-`;
-
-  let body = "";
-  for (const r of rows) {
-    const runBtn = `<button class="btn btn-sm" data-run-site="${esc(r.safe)}" type="button" title="Run Lighthouse for ${esc(r.site.name)} only">▶ Run</button>`;
-    if (!r.latest) {
-      body += `<tr>
-        <td>${siteCell(r.site)}</td>
-        <td colspan="5" class="muted">No data yet — next scan follows the cron schedule</td>
-        <td>—</td>
-        <td>${runBtn}</td>
-      </tr>`;
-      continue;
-    }
-    const a = r.latest.avg;
-    const m = r.latest.min;
-    const history =
-      r.runs.length > 1
-        ? `<details><summary>History (${r.runs.length})</summary><ul>${r.runs
-            .map((d) => `<li><a href="./${esc(r.safe)}/${esc(d)}/">${esc(d)}</a></li>`)
-            .join("")}</ul></details>`
-        : "";
-    body += `<tr>
-      <td>${siteCell(r.site)}</td>
-      <td>${esc(r.latestDate)}<div class="muted" style="font-size:.75rem">${r.latest.pages} pages</div></td>
-      <td>${badge(a.performance, m.performance)}</td>
-      <td>${badge(a.accessibility, m.accessibility)}</td>
-      <td>${badge(a["best-practices"], m["best-practices"])}</td>
-      <td>${badge(a.seo, m.seo)}</td>
-      <td><a href="./${esc(r.safe)}/latest/">Open →</a>${history}</td>
-      <td>${runBtn}</td>
-    </tr>`;
-  }
-
-  const foot = `</tbody></table>
-  <footer>
-    Generated by unlighthouse-runner &middot;
-    designed &amp; operated by <a href="${esc(KANKA_URL)}" target="_blank" rel="noopener noreferrer">kanka.dev</a><br />
-    Powered by <a href="https://unlighthouse.dev" target="_blank" rel="noopener noreferrer">Unlighthouse</a>
-    &amp; <a href="https://developer.chrome.com/docs/lighthouse/overview" target="_blank" rel="noopener noreferrer">Lighthouse</a>
-  </footer>
-</div>
-<script>
-(function () {
-  const statusEl = document.getElementById("run-status");
-  const runAllBtn = document.querySelector("[data-run-all]");
-  const siteBtns = document.querySelectorAll("[data-run-site]");
-  const allBtns = [runAllBtn, ...siteBtns].filter(Boolean);
-  let polling = false;
-
-  function setStatus(text, cls) {
-    if (!statusEl) return;
-    statusEl.className = cls || "";
-    statusEl.innerHTML = text || "";
-  }
-
-  function setBusy(busy, activeBtn) {
-    allBtns.forEach((b) => (b.disabled = busy));
-    if (busy && activeBtn) {
-      activeBtn.dataset.label = activeBtn.textContent;
-      activeBtn.innerHTML = '<span class="spin"></span> Running…';
-    } else {
-      allBtns.forEach((b) => {
-        if (b.dataset.label) {
-          b.textContent = b.dataset.label;
-          delete b.dataset.label;
-        }
-      });
-    }
-  }
-
-  async function pollStatus(activeBtn, scope) {
-    if (polling) return;
-    polling = true;
-    setBusy(true, activeBtn);
-    setStatus('<span class="spin"></span> Lighthouse is running for <code>' + scope + '</code>… this can take several minutes.', "busy");
-    try {
-      while (true) {
-        await new Promise((r) => setTimeout(r, 4000));
-        const res = await fetch("./api/status", { cache: "no-store" });
-        if (!res.ok) throw new Error("status HTTP " + res.status);
-        const s = await res.json();
-        if (s.state === "idle" && !s.locked) {
-          if (s.ok === false) {
-            setStatus("Run finished with errors. Reloading…", "err");
-          } else {
-            setStatus("Run finished. Reloading dashboard…", "ok");
-          }
-          setTimeout(() => location.reload(), 1500);
-          return;
-        }
-      }
-    } catch (e) {
-      setStatus("Lost connection to API: " + e.message, "err");
-      setBusy(false);
-    } finally {
-      polling = false;
-    }
-  }
-
-  async function trigger(url, scopeLabel, btn) {
-    setStatus('<span class="spin"></span> Starting run for <code>' + scopeLabel + '</code>…', "busy");
-    setBusy(true, btn);
-    try {
-      const res = await fetch(url, { method: "POST", cache: "no-store" });
-      if (res.status === 409) {
-        const j = await res.json().catch(() => ({}));
-        const otherScope = (j.status && j.status.scope) || "another job";
-        setStatus("A run for <code>" + otherScope + "</code> is already in progress.", "err");
-        setBusy(false);
-        // Still poll, so we recover the UI when it finishes.
-        pollStatus(null, otherScope);
-        return;
-      }
-      if (!res.ok) {
-        const txt = await res.text().catch(() => "");
-        throw new Error("HTTP " + res.status + " " + txt);
-      }
-      pollStatus(btn, scopeLabel);
-    } catch (e) {
-      setStatus("Failed to start run: " + e.message, "err");
-      setBusy(false);
-    }
-  }
-
-  if (runAllBtn) {
-    runAllBtn.addEventListener("click", () => {
-      if (!confirm("Run Lighthouse for ALL sites now? This can take 10+ minutes.")) return;
-      trigger("./api/run", "all sites", runAllBtn);
-    });
-  }
-  siteBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const slug = btn.getAttribute("data-run-site");
-      trigger("./api/run/" + encodeURIComponent(slug), slug, btn);
-    });
-  });
-
-  // On page load, recover state if a run is already in progress (e.g. cron).
-  fetch("./api/status", { cache: "no-store" })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((s) => {
-      if (s && (s.state === "running" || s.locked)) {
-        pollStatus(null, s.scope || "running job");
-      }
-    })
-    .catch(() => {});
-})();
-</script>
+    <div class="brand"><a href="https://kanka.dev" target="_blank" rel="noopener noreferrer"><strong>kanka.dev</strong></a></div>
+  </header>
+  ${content}
+  <footer>kanka.dev &nbsp; · &nbsp; Unlighthouse &amp; Lighthouse &nbsp; · &nbsp; Stand ${date(generated)} UTC</footer>
+</main>
+<script>${script}</script>
 </body>
-</html>`;
+</html>
+`;
+}
 
-  return head + body + foot;
+function attempt(site, report = false) {
+  const last = site.lastAttempt;
+  if (!last) return "Letzter Versuch unbekannt";
+  const status = last.ok === false ? "fehlgeschlagen" : last.ok === true ? "erfolgreich" : "Status unbekannt";
+  return `Letzter Versuch der Website · ${date(last.at)} UTC · ${status}` +
+    (!report && last.error ? " · " + wrap(last.error) : "");
+}
+
+const file = (site, kind) => `${kind}-${site.slug}-${site.runs[0].device}.html`;
+const reportLink = site => `<a class="btn" href="./${file(site, "bericht")}">Kundenbericht ↗</a>`;
+function card(site) {
+  const run = site.runs[0];
+  const flags = [];
+  if (site.lastAttempt?.ok === false) flags.push("error");
+  let content = "<p>Noch keine gültige Messung.</p>";
+  let links = "";
+  if (!run) flags.push("missing");
+  else {
+    const baseline = previousWeek(site.runs, run);
+    const stats = compare(site, run, baseline);
+    if (run.valid < run.total) flags.push("error");
+    if (Object.values(stats.scores).some(s => s.below)) flags.push("below");
+    if (Object.values(stats.scores).some(s => s.change < 0)) flags.push("drop");
+    if (run.agentic?.some(a => a.error)) flags.push("error");
+    content = `<p><strong>${devices[run.device]} · Letzter gültiger Lauf ${date(run.at)} UTC</strong>
+      · ${view.number(run.valid)} von ${view.number(run.total)} Seiten gültig</p>
+      ${view.scores(site, stats, site.runs)}
+      <p class="muted">${view.comparison(stats, baseline, true)}</p>`;
+    links = `<a class="btn btn-primary" href="./${file(site, "detail")}">Details &amp; Vergleich →</a>
+      ${reportLink(site)} ${raw(site, run, "Originalbericht ↗")}`;
+  }
+  return `<article data-site="${esc(site.name)} ${esc(site.url)}" data-device="${run?.device || ""}"
+    data-result="${flags.join(" ")}">
+    <table><tbody><tr><td>
+      <div class="header">
+        <div><strong class="site-name">${site.name === site.url ? external(site, "", site.name) : wrap(site.name) + " · " + external(site, "", site.url)}</strong>
+          <div class="muted">${attempt(site)}</div></div>
+        <span>${flags.includes("error") ? "⚠ Messfehler " : ""}${flags.includes("below") ? "● Ziel unterschritten" : ""}</span>
+      </div>
+      ${content}
+      <div class="actions">${links}
+        <button class="btn btn-sm" data-run-site="${site.slug}" type="button">Website messen</button>
+      </div>
+    </td></tr></tbody></table>
+  </article>`;
+}
+
+function overview(sites, panels, generated) {
+  const content = `<div class="actions">
+      <button class="btn btn-primary" data-run-all type="button">▶ Alle Websites messen</button>
+      <label>Messprofil <select id="scan-device" class="btn"><option value="default">Website-Standard</option><option value="mobile">Mobil</option><option value="desktop">Desktop</option></select></label>
+      <span id="run-status" role="status"></span>
+    </div>
+    <form class="actions" id="filters" role="search">
+      <label>Website <input class="btn" type="search" id="query" size="16" placeholder="Name oder URL"></label>
+      <label>Gerät <select class="btn" id="device">
+        <option value="">Alle</option><option value="mobile">Mobil</option><option value="desktop">Desktop</option>
+      </select></label>
+      <label>Auswahl <select class="btn" id="state">
+        <option value="">Alle</option><option value="error">Messfehler</option>
+        <option value="below">Unter Ziel</option><option value="drop">Rückgang zur Vorwoche</option>
+        <option value="missing">Ohne Messung</option>
+      </select></label>
+      <button type="button" id="clear" class="btn btn-sm">Zurücksetzen</button>
+      <output id="count" class="muted"></output>
+    </form>
+    <div class="legend">${Object.entries(ratings).map(([k, r]) =>
+      `<span><span class="dot" style="background:${r.color}"></span>${k === "missing" ? "Keine Daten" : r.label}</span>`).join("")}
+      <span>Ø aller gültigen Seiten · Δ in Punkten auf gleichen URLs · Verlauf bis zu 12 Läufe von links nach rechts</span>
+    </div>
+    <noscript>Filter und Messaufträge benötigen JavaScript.</noscript>
+    ${panels.map(card).join("\n")}`;
+  return documentHtml("Unlighthouse · Übersicht", `${sites.length} ${sites.length === 1 ? "Website" : "Websites"} · ${date(generated)} UTC`,
+    content, `(${client.overview})();`, generated);
+}
+
+function detail(site, generated) {
+  const run = site.runs[0];
+  const options = site.runs.map((r, i) =>
+    `<option value="${i}">${date(r.at)} · #${site.runs.length - i}</option>`).join("");
+  const history = site.runs.map(r =>
+    `<li>${raw(site, r, date(r.at) + " · " + r.id)} · ${view.number(r.valid)}/${view.number(r.total)} Seiten</li>`).join("");
+  const content = `<nav class="actions"><a href="./index.html">← Übersicht</a>${reportLink(site)} (aktuellster Lauf)</nav>
+    <p>${attempt(site)}</p>
+    <details><summary>Originalberichte · ${site.runs.length} Läufe</summary><ul>${history}</ul></details>
+    <div class="actions">
+      <label>Lauf <select id="run" class="btn">${options}</select></label>
+      <label>Vergleich <select id="baseline" class="btn"><option value="">Vorwoche</option>${options}</select></label>
+      <a href="#seiten">Zu den Seiten ↓</a>
+    </div>
+    <div id="summary"><noscript>Für den interaktiven Vergleich bitte JavaScript aktivieren. Der Kundenbericht ist auch ohne JavaScript lesbar.</noscript></div>
+    <h2 id="seiten">Seiten im Vergleich</h2>
+    <div class="actions" id="page-filter">
+      <label>Pfad <input id="path" type="search" class="btn" size="16"></label>
+      <label>Sortieren nach <select id="sort" class="btn">
+        ${Object.entries({ ...view.categories, ...view.metrics }).map(([key, label]) =>
+          `<option value="${key}">${label}</option>`).join("")}
+      </select></label>
+      <label><input id="issues" type="checkbox"> Nur Auffälligkeiten</label>
+    </div>
+    <div id="pages"></div>
+    <script type="application/json" id="history">${json(site)}</script>`;
+  return documentHtml(site.name + " · " + devices[run.device], external(site, "", site.url),
+    content, `(${client.detail})((${createView})(${json(ratings)}));`, generated);
+}
+
+function report(site, generated) {
+  const run = site.runs[0];
+  const baseline = previousWeek(site.runs, run);
+  const stats = compare(site, run, baseline);
+  const content = `<p>${attempt(site, true)}</p>
+    ${view.summary(site, run, baseline, stats, true, true)}
+    <p class="muted">Laborwerte stammen aus einer simulierten Messung. Seiteninhalte und Messbedingungen können sich zwischen den Läufen ändern. Ein Strich kennzeichnet fehlende Werte.</p>
+    <button id="print" type="button" class="btn btn-primary">Drucken / als PDF speichern</button>`;
+  return documentHtml("Websitebericht · " + site.name, external(site, "", site.url), content,
+    `const button = document.getElementById("print");
+button.addEventListener("click", () => window.print());
+window.addEventListener("beforeprint", () => { button.hidden = true; });
+window.addEventListener("afterprint", () => { button.hidden = false; });`, generated);
+}
+
+function publish(dir, name, html) {
+  const tmp = path.join(dir, "." + randomUUID() + ".tmp");
+  fs.writeFileSync(tmp, html, { flag: "wx" });
+  try {
+    fs.renameSync(tmp, path.join(dir, name));
+  } catch (error) {
+    fs.unlinkSync(tmp);
+    throw error;
+  }
 }
 
 function main() {
-  if (!fs.existsSync(SITES_FILE)) {
-    console.error(`sites.yml not found at ${SITES_FILE}`);
-    process.exit(1);
+  const sites = require("./history").getDashboard();
+  const dir = process.env.REPORTS_DIR || "/reports";
+  const generated = new Date();
+  const panels = [];
+  const slugs = new Set();
+  for (const site of sites) {
+    if (typeof site.slug !== "string" || !/^[a-z0-9-]+$/.test(site.slug) || slugs.has(site.slug)) {
+      throw new Error("Ungültiger oder doppelter Website-Slug");
+    }
+    slugs.add(site.slug);
+    for (const device of Object.keys(devices)) {
+      const runs = site.runs.filter(r => r.device === device && r.valid > 0);
+      if (runs.length) panels.push({ ...site, runs });
+    }
+    if (panels.at(-1)?.slug !== site.slug) panels.push({ ...site, runs: [] });
   }
-  const rows = loadSites(SITES_FILE).map(buildRow);
-  fs.mkdirSync(REPORTS_DIR, { recursive: true });
-  const out = path.join(REPORTS_DIR, "index.html");
-  fs.writeFileSync(out, render(rows));
-  console.log(`[build-index] wrote ${out} with ${rows.length} sites`);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const panel of panels) {
+    if (!panel.runs.length) continue;
+    publish(dir, file(panel, "detail"), detail(panel, generated));
+    publish(dir, file(panel, "bericht"), report(panel, generated));
+  }
+  publish(dir, "index.html", overview(sites, panels, generated));
+  console.log(`[build-index] ${sites.length} Websites · ${dir}`);
 }
 
-main();
+module.exports = { main };
+if (require.main === module) main();

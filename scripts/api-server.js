@@ -1,146 +1,64 @@
 #!/usr/bin/env node
-/**
- * Tiny HTTP API for the Unlighthouse dashboard.
- *
- * Endpoints (all under /api):
- *   GET  /api/health            liveness probe
- *   GET  /api/sites             list of configured sites (slug + name + url)
- *   GET  /api/status            current run status (reads /reports/.run.status.json)
- *   POST /api/run               trigger a full run of all sites
- *   POST /api/run/:slug         trigger a run for a single site
- *
- * Auth: none. The endpoint is reverse-proxied by nginx (unlighthouse-web)
- * and protected upstream by Authentik forward-auth on Traefik.
- *
- * Concurrency: prevented by the lockfile used in run-all.js. The API does an
- * additional in-process check to fail fast with 409 instead of spawning a
- * doomed child.
- */
-
-const fs = require("fs");
-const path = require("path");
-const http = require("http");
-const { spawn } = require("child_process");
+const http = require("node:http");
 const { loadSites } = require("./load-sites");
+const { enqueue, status, read, file } = require("./state");
 
-const PORT = parseInt(process.env.PORT || "3000", 10);
-const REPORTS_DIR = process.env.REPORTS_DIR || "/reports";
-const SITES_FILE = process.env.SITES_FILE || "/app/sites.yml";
-const RUN_SCRIPT = path.resolve(__dirname, "run-all.js");
-const LOCK_FILE = path.join(REPORTS_DIR, ".run.lock");
-const STATUS_FILE = path.join(REPORTS_DIR, ".run.status.json");
-
-const slugify = (s) =>
-  String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-
-function log(...args) {
-  console.log(`[${new Date().toISOString()}]`, "[api]", ...args);
-}
-
-function readStatus() {
-  try {
-    return JSON.parse(fs.readFileSync(STATUS_FILE, "utf8"));
-  } catch (_) {
-    return { state: "idle" };
-  }
-}
-
-function isLocked() {
-  return fs.existsSync(LOCK_FILE);
-}
-
-function getSites() {
-  const sites = loadSites(SITES_FILE);
-  return sites.map((s) => ({ slug: slugify(s.name), name: s.name, url: s.url }));
-}
-
-function send(res, status, body, headers = {}) {
-  const payload = typeof body === "string" ? body : JSON.stringify(body);
-  res.writeHead(status, {
-    "Content-Type": typeof body === "string" ? "text/plain" : "application/json",
-    "Cache-Control": "no-store",
-    ...headers,
-  });
-  res.end(payload);
-}
-
-function spawnRun(args, scope) {
-  const child = spawn("node", [RUN_SCRIPT, ...args], {
-    cwd: "/app",
-    detached: true,
-    stdio: "ignore",
-    env: process.env,
-  });
-  child.on("error", (e) => log(`spawn error (${scope}):`, e.message));
-  child.unref();
-  log(`spawned run-all.js pid=${child.pid} scope=${scope}`);
-  return child.pid;
-}
-
-function handleRunAll(res) {
-  if (isLocked()) {
-    return send(res, 409, { error: "A run is already in progress.", status: readStatus() });
-  }
-  const pid = spawnRun([], "all");
-  send(res, 202, { ok: true, scope: "all", pid });
-}
-
-function handleRunSite(res, slug) {
-  const sites = getSites();
-  const match = sites.find((s) => s.slug === slug);
-  if (!match) return send(res, 404, { error: `Unknown site slug "${slug}".` });
-  if (isLocked()) {
-    return send(res, 409, { error: "A run is already in progress.", status: readStatus() });
-  }
-  const pid = spawnRun(["--site", match.slug], match.slug);
-  send(res, 202, { ok: true, scope: match.slug, pid });
-}
-
-const server = http.createServer((req, res) => {
-  const url = new URL(req.url, "http://localhost");
-  const pathName = url.pathname.replace(/\/+$/, "") || "/";
-
-  // Health
-  if (req.method === "GET" && pathName === "/api/health") {
-    return send(res, 200, { ok: true });
-  }
-
-  // Status
-  if (req.method === "GET" && pathName === "/api/status") {
-    return send(res, 200, { ...readStatus(), locked: isLocked() });
-  }
-
-  // Sites
-  if (req.method === "GET" && pathName === "/api/sites") {
+function createApi(env = process.env) {
+  const origin = new URL(env.PUBLIC_URL || "http://localhost:8080").origin;
+  const allowed = (env.RUN_USERS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let next = 0;
+  return http.createServer((req, res) => {
+    const send = (code, body) => {
+      res.writeHead(code, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(JSON.stringify(body));
+    };
     try {
-      return send(res, 200, { sites: getSites() });
-    } catch (e) {
-      return send(res, 500, { error: e.message });
+      const route = req.url.split("?")[0].replace(/\/+$/, "");
+      if (req.method === "GET" && route === "/api/health") {
+        const alive = Date.now() - Date.parse(read(file("worker"))?.at) < 90000;
+        return send(alive ? 200 : 503, { ok: alive });
+      }
+      if (req.method === "GET" && route === "/api/status") return send(200, status());
+      if (req.method === "GET" && route === "/api/sites")
+        return send(200, { sites: loadSites().map(({ name, slug, url }) => ({ name, slug, url })) });
+      const match = route.match(/^\/api\/run(?:\/([a-z0-9-]+))?$/);
+      if (req.method !== "POST" || !match) return send(404, { error: "Unknown route" });
+      if (
+        req.headers.origin !== origin ||
+        req.headers["x-unlighthouse-request"] !== "dashboard" ||
+        (allowed.length && !allowed.includes(req.headers["x-authentik-username"])) ||
+        (env.REQUIRE_AUTHENTIK === "1" && (!allowed.length || !req.headers["x-authentik-username"]))
+      )
+        return send(403, { error: "Start not allowed" });
+      if (req.headers["transfer-encoding"] || Number(req.headers["content-length"] || 0) !== 0)
+        return send(400, { error: "No body expected" });
+      if (status().locked) return send(409, { error: "Busy", status: status() });
+      if (Date.now() < next) return send(429, { error: "Please wait before starting another scan" });
+      const scope = match[1] || "all";
+      if (scope !== "all" && !loadSites().some((s) => s.slug === scope))
+        return send(404, { error: "Unknown site" });
+      const device = req.headers["x-unlighthouse-device"] || "default";
+      if (!["default", "mobile", "desktop"].includes(device))
+        return send(400, { error: "Invalid device" });
+      const entry = enqueue(scope, device, "api");
+      if (!entry) return send(409, { error: "Busy", status: status() });
+      next = Date.now() + 30000;
+      send(202, { ok: true, scope, id: entry.id });
+    } catch {
+      send(503, { error: "Check runner and site configuration" });
     }
-  }
-
-  // Trigger all
-  if (req.method === "POST" && pathName === "/api/run") {
-    return handleRunAll(res);
-  }
-
-  // Trigger single
-  const m = pathName.match(/^\/api\/run\/([a-z0-9-]+)$/);
-  if (req.method === "POST" && m) {
-    return handleRunSite(res, m[1]);
-  }
-
-  send(res, 404, { error: "Not found" });
-});
-
-server.listen(PORT, () => {
-  log(`listening on :${PORT}`);
-});
-
-const shutdown = (signal) => {
-  log(`got ${signal}, shutting down`);
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(1), 5000).unref();
-};
-process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.on("SIGINT", () => shutdown("SIGINT"));
+  });
+}
+if (require.main === module) {
+  const server = createApi();
+  server.listen(Number(process.env.PORT || 3000));
+  for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => server.close());
+}
+module.exports = { createApi };

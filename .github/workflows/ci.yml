@@ -1,0 +1,42 @@
+name: Test monitor
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - run: npm ci --prefix scripts --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/*.test.js
+      - run: docker build -t monitor:test .
+      - name: Check scanner dependencies as the runtime user
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp \
+            --cap-drop ALL --security-opt no-new-privileges monitor:test \
+            sh -ec 'test "$(id -u)" = 1000 && npm ls --all >/dev/null && npm ls lighthouse puppeteer-core'
+      - name: Check module resolution from the scripts directory
+        run: |
+          docker run --rm -i --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges -w /app/scripts monitor:test node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createRequire } from 'node:module';
+          const scripts = createRequire(import.meta.url);
+          const core = createRequire(import.meta.resolve('@unlighthouse/core'));
+          assert.equal(core.resolve('lighthouse'), scripts.resolve('lighthouse/core'));
+          assert.equal(core.resolve('puppeteer-core'), scripts.resolve('puppeteer-core'));
+          assert.equal(scripts('puppeteer/package.json').version, core('puppeteer-core/package.json').version);
+          JS
