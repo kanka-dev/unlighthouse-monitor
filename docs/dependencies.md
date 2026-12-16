@@ -12,7 +12,9 @@ Das Image verwendet Node.js 26 LTS und ist für Linux auf amd64 ausgelegt. Runne
 | Chromium | `CHROME_PATH` und `PUPPETEER_EXECUTABLE_PATH` zeigen auf `/usr/bin/chromium-browser`. Das temporäre Home-Verzeichnis ist `/tmp`. |
 | Zeitplan | `/usr/local/bin/supercronic` liest `/app/crontab`. Beim Build prüft `supercronic -test` die mitgelieferte Datei. Ein abweichender Mount ist separat zu prüfen. |
 
-Unlighthouse Core 0.20.0 benötigt Puppeteer Core 25.18.1. Auch Puppeteer für den Cluster bleibt auf 25.18.1. Core und die direkte CLI nutzen Lighthouse 13.8.0. Lighthouse lädt sein eigenes Puppeteer Core 26.2.0. Nur `@lhci/utils` bindet zusätzlich Lighthouse 13.6.0 ein. Nach Updates die tatsächlich gemessene Version im Einzelbericht kontrollieren und die Versionsprüfung in `scripts/agentic.js` berücksichtigen.
+Unlighthouse Core 0.20.0 bindet Puppeteer Core 25.18.1. Ein auf diese Version von Unlighthouse begrenzter npm-Override lässt den Scanner dieselbe Puppeteer-Core-Version wie den Cluster laden. Die gemeinsame Version ist derzeit 26.2.0. Das weicht von der Herstellerbindung ab. Die [Chrome-Referenz von Puppeteer](https://pptr.dev/supported-browsers) kann vom System-Chromium in Alpine abweichen. Deshalb prüft die CI zusätzlich zur Modulauflösung zwei lokale Seiten pro Gerät und Agentic Browsing in einem isolierten Container mit aktiver Sandbox. Beim nächsten Unlighthouse-Update die Bindung erneut prüfen und den Override entfernen, sobald die reguläre Auflösung passt.
+
+Core und die direkte CLI nutzen Lighthouse 13.8.0. Nur `@lhci/utils` bindet zusätzlich Lighthouse 13.6.0 mit einer separaten Version von Puppeteer Core 25 ein. Nach Updates die tatsächlich gemessene Version im Einzelbericht kontrollieren und die Versionsprüfung in `scripts/agentic.js` berücksichtigen.
 
 Die Container-UID allein bestätigt keine funktionierende Chromium-Sandbox. Vor dem Einsatz mit dem vorgesehenen Sicherheitsprofil getrennt prüfen, ob Chromium ohne `--no-sandbox` startet und sowohl der Scanner als auch die Agentic-Prüfung einen gültigen Bericht erzeugen. Ein Fehler beim Anlegen eines Linux-Namensraums erfordert eine Prüfung der Host- und Containerregeln.
 
@@ -36,4 +38,4 @@ docker run --rm --network none monitor:test npm ls lighthouse puppeteer-core
 docker run --rm --network none -w /app/scripts monitor:test node -p 'require.resolve("lighthouse/core")'
 ```
 
-Der Build prüft den Zeitplan, beide CLI-Aufrufe, den Chromium-Versionsaufruf und den Import von Lighthouse. Eine Browsermessung und die fachliche Abnahme der Ergebnisse bleiben eigene Schritte.
+Der Build prüft den Zeitplan, beide CLI-Aufrufe, den Chromium-Versionsaufruf und den Import von Lighthouse. Die CI testet zusätzlich beide Geräteprofile auf lokalen Beispielseiten. Die Abnahme echter Messungen erfolgt getrennt.

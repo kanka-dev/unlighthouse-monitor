@@ -23,7 +23,7 @@ jobs:
       - name: Compare Chromium with the reviewed Alpine package
         if: ${{ !cancelled() }}
         env:
-          REVIEWED_CHROMIUM: 158.0.8127.107-r0
+          REVIEWED_CHROMIUM: 159.0.8154.58-r0
         run: |
           set -eo pipefail
           base=$(awk '$1 == "FROM" {print $2; exit}' Dockerfile)

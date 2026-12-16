@@ -40,3 +40,12 @@ jobs:
           assert.equal(core.resolve('puppeteer-core'), scripts.resolve('puppeteer-core'));
           assert.equal(scripts('puppeteer/package.json').version, core('puppeteer-core/package.json').version);
           JS
+      - name: Exercise Chromium, the cluster and Agentic on isolated pages
+        run: |
+          docker run --rm -i --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --security-opt seccomp=./chromium-seccomp.json \
+            --tmpfs /tmp:size=1g,mode=1777 --shm-size 1g \
+            --tmpfs /reports:size=128m,uid=1000,gid=1000 \
+            --tmpfs /state:size=32m,uid=1000,gid=1000 \
+            --memory=4g --pids-limit=500 -e SCAN_WORKERS=1 -e SCAN_CPU_FACTOR=1.2 \
+            -e SITE_TIMEOUT_MINUTES=3 monitor:test node - < tests/browser-smoke.cjs
