@@ -6,8 +6,8 @@
     "@unlighthouse/cli": "0.20.0",
     "crossws": "0.4.17",
     "lighthouse": "13.8.0",
-    "puppeteer": "26.2.0",
-    "puppeteer-core": "26.2.0"
+    "puppeteer": "26.3.0",
+    "puppeteer-core": "26.3.0"
   },
   "overrides": {
     "@unlighthouse/core@0.20.0": {
