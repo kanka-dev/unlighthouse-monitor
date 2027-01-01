@@ -22,6 +22,7 @@ function createApi(env = process.env) {
     try {
       const route = req.url.split("?")[0].replace(/\/+$/, "");
       if (req.method === "GET" && route === "/api/health") {
+        status(); // A fresh heartbeat cannot prove that the queue is readable.
         const alive = Date.now() - Date.parse(read(file("worker"))?.at) < 90000;
         return send(alive ? 200 : 503, { ok: alive });
       }
