@@ -9,7 +9,7 @@ process.env.REPORTS_DIR = path.join(root, "reports");
 process.env.SITES_FILE = path.join(root, "sites.yml");
 delete process.env.MATTERMOST_WEBHOOK_URL;
 const { loadSites } = require("../scripts/load-sites");
-const { enqueue, finish, status, reports, job, save, file } = require("../scripts/state");
+const { enqueue, finish, status, reports, job, save, file, recover } = require("../scripts/state");
 const { publish, getDashboard, retention } = require("../scripts/history");
 const { scannerEnv, buildArgs } = require("../scripts/scan");
 const { createApi } = require("../scripts/api-server");
@@ -169,4 +169,50 @@ test("interrupted job and fresh job have distinct status", () => {
   assert.equal(status().id, current.id);
   finish(current, { ok: true });
   assert.equal(status().locked, false);
+});
+test("recovery keeps a completed result across the final unlink", () => {
+  for (const ok of [false, true]) {
+    const entry = enqueue("all", "default", "cli");
+    recover();
+    assert.equal(status().state, "queued");
+    finish(entry, { ok, results: [{ slug: "demo", ok }] });
+    const before = fs.readFileSync(file("status"));
+    save(file("job"), entry);
+    recover();
+    recover();
+    assert.equal(job(), null);
+    assert.deepEqual(fs.readFileSync(file("status")), before);
+  }
+});
+test("recovery interrupts only the corresponding running job", () => {
+  const entry = enqueue("demo", "desktop", "api");
+  save(file("status"), { ...entry, device: "mobile", state: "running" });
+  assert.throws(recover);
+  assert.deepEqual(job(), entry);
+  save(file("status"), { ...entry, state: "running" });
+  recover();
+  assert.equal(status().error, "INTERRUPTED");
+  assert.equal(status().ok, false);
+  assert.equal(job(), null);
+});
+test("an unreadable queue is preserved and cannot report healthy", async (t) => {
+  const api = createApi({});
+  await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
+  t.after(() => api.close());
+  const base = "http://127.0.0.1:" + api.address().port + "/api/";
+  save(file("worker"), { at: new Date().toISOString() });
+  const entry = enqueue("all", "default", "cli");
+  try {
+    for (const invalid of ['{"id":', "null", "false", "[]", "{}", JSON.stringify({ ...entry, device: "" })]) {
+      save(file("job"), invalid);
+      assert.throws(recover);
+      assert.throws(status);
+      for (const route of ["health", "status"]) assert.equal((await fetch(base + route)).status, 503);
+      assert.equal(fs.readFileSync(file("job"), "utf8"), invalid);
+    }
+  } finally {
+    save(file("job"), entry);
+    finish(entry, { ok: false });
+  }
+  assert.equal((await fetch(base + "health")).status, 200);
 });

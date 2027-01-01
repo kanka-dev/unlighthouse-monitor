@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 const { spawn } = require("node:child_process");
 const { setTimeout: wait } = require("node:timers/promises");
-const { save, read, file, now, job, finish } = require("./state");
+const { save, file, now, job, recover } = require("./state");
 const monitor = require("./monitor");
 const { processJob } = require("./run-all");
 
 async function scheduler() {
   // The scheduler process owns the volume-wide flock for its entire lifetime.
-  const old = job();
-  if (old && read(file("status"))?.id === old.id) finish(old, { ok: false, error: "INTERRUPTED" });
+  recover();
   const pulse = () => {
-    save(file("worker"), { at: now() });
     monitor.pulse();
+    save(file("worker"), { at: now() });
   };
   monitor.diskUsage();
   const usage = setInterval(monitor.diskUsage, 3600000);

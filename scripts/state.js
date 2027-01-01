@@ -27,7 +27,27 @@ function read(filename, fallback = null) {
     throw e;
   }
 }
-const job = () => read(file("job"));
+const absent = Symbol("absent");
+function timestamp(value) {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value;
+}
+function job() {
+  const entry = read(file("job"), absent);
+  if (entry === absent) return null;
+  if (
+    typeof entry?.id !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(entry.id) ||
+    typeof entry.scope !== "string" ||
+    entry.scope.length > 100 ||
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.scope) ||
+    !["default", "mobile", "desktop"].includes(entry.device) ||
+    !["api", "cli"].includes(entry.source) ||
+    !timestamp(entry.createdAt)
+  )
+    throw new Error("Invalid queued job");
+  return entry;
+}
 function enqueue(scope, device, source) {
   const entry = { id: randomUUID(), scope, device, source, createdAt: now() };
   const tmp = file(entry.id);
@@ -54,4 +74,20 @@ function finish(entry, result) {
   save(file("status"), { ...entry, ...result, finishedAt: now(), state: "idle" });
   fs.unlinkSync(file("job"));
 }
-module.exports = { state, reports, save, read, file, now, job, enqueue, status, finish };
+// Only the scheduler calls this, while holding the worker lock.
+function recover() {
+  const entry = job();
+  if (!entry) return;
+  const last = read(file("status"), absent);
+  if (last === absent) return;
+  if (last?.state === "idle" && typeof last.id === "string" && last.id !== entry.id) return;
+  if (!Object.keys(entry).every((key) => last?.[key] === entry[key]))
+    throw new Error("Inconsistent job status");
+  if (last.state === "running") return finish(entry, { ok: false, error: "INTERRUPTED" });
+  if (last.state !== "idle" || !timestamp(last.finishedAt) || typeof last.ok !== "boolean")
+    throw new Error("Invalid final status");
+  // finish() persisted the result before the previous process stopped.
+  if (job()?.id !== entry.id) throw new Error("Lost job ownership");
+  fs.unlinkSync(file("job"));
+}
+module.exports = { state, reports, save, read, file, now, job, enqueue, status, finish, recover };
